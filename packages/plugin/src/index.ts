@@ -282,7 +282,6 @@ export interface Hooks {
     // kilocode_change start - optional gauge telemetry for Context Bonsai plugin
     input: {
       sessionID?: string
-      turn?: number
       usedTokens?: number
       usableBudget?: number
       percentUsed?: number
@@ -300,7 +299,6 @@ export interface Hooks {
     input: {
       sessionID?: string
       model: Model
-      turn?: number
       usedTokens?: number
       usableBudget?: number
       percentUsed?: number

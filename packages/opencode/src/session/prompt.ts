@@ -37,7 +37,7 @@ import * as CrossSpawnSpawner from "@/effect/cross-spawn-spawner"
 import * as Stream from "effect/Stream"
 import { Command } from "../command"
 import { pathToFileURL, fileURLToPath } from "url"
-import { ConfigMarkdown } from "../config"
+import { Config, ConfigMarkdown } from "../config" // kilocode_change - Config used for Context Bonsai gauge reserved budget
 import { SessionSummary } from "./summary"
 import { NamedError } from "@opencode-ai/shared/util/error"
 import { SessionProcessor } from "./processor"
@@ -97,6 +97,7 @@ export const layer = Layer.effect(
     const provider = yield* Provider.Service
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
+    const config = yield* Config.Service // kilocode_change - Config used for Context Bonsai gauge reserved budget
     const plugin = yield* Plugin.Service
     const commands = yield* Command.Service
     const permission = yield* Permission.Service
@@ -1539,14 +1540,14 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             }
 
             // kilocode_change start - Context Bonsai gauge telemetry surfaced to plugins
+            const cbCfg = yield* config.get()
             const cbTelemetry = lastFinished
-              ? overflowTelemetry({ tokens: lastFinished.tokens, model })
+              ? overflowTelemetry({ tokens: lastFinished.tokens, model, cfg: cbCfg })
               : undefined
             yield* plugin.trigger(
               "experimental.chat.messages.transform",
               {
                 sessionID,
-                turn: step,
                 usedTokens: cbTelemetry?.usedTokens,
                 usableBudget: cbTelemetry?.usableBudget,
                 percentUsed: cbTelemetry?.percentUsed,
@@ -1807,6 +1808,7 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(SessionRunState.defaultLayer),
     Layer.provide(SessionStatus.defaultLayer),
     Layer.provide(SessionCompaction.defaultLayer),
+    Layer.provide(Config.defaultLayer), // kilocode_change - Config required for Context Bonsai gauge reserved budget
     Layer.provide(SessionProcessor.defaultLayer),
     Layer.provide(Command.defaultLayer),
     Layer.provide(Permission.defaultLayer),

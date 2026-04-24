@@ -32,10 +32,15 @@ export type Telemetry = {
  * Derive gauge telemetry from the latest assistant tokens and the active model.
  * Returns undefined when the model exposes no usable context limit. Uses the
  * same reserved/usable math as isOverflow() minus the auto-compaction gate.
+ *
+ * Accepts either `cfg` (to mirror isOverflow exactly, honoring
+ * cfg.compaction?.reserved) or an explicit `reserved` override. When both are
+ * provided, the explicit `reserved` wins.
  */
 export function telemetry(input: {
   tokens: MessageV2.Assistant["tokens"]
   model: Provider.Model
+  cfg?: Config.Info
   reserved?: number
 }): Telemetry | undefined {
   const context = input.model.limit.context
@@ -44,7 +49,10 @@ export function telemetry(input: {
   const used =
     input.tokens.total || input.tokens.input + input.tokens.output + input.tokens.cache.read + input.tokens.cache.write
 
-  const reserved = input.reserved ?? Math.min(COMPACTION_BUFFER, ProviderTransform.maxOutputTokens(input.model))
+  const reserved =
+    input.reserved ??
+    input.cfg?.compaction?.reserved ??
+    Math.min(COMPACTION_BUFFER, ProviderTransform.maxOutputTokens(input.model))
   const usable = input.model.limit.input
     ? input.model.limit.input - reserved
     : context - ProviderTransform.maxOutputTokens(input.model)
