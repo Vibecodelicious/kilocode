@@ -19,6 +19,7 @@ import { ModelID, ProviderID } from "../provider/schema"
 import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { telemetry as overflowTelemetry } from "./overflow" // kilocode_change - Context Bonsai gauge telemetry
 import { Bus } from "../bus"
 import { ProviderTransform } from "../provider"
 import { SystemPrompt } from "./system"
@@ -1537,7 +1538,22 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               }
             }
 
-            yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+            // kilocode_change start - Context Bonsai gauge telemetry surfaced to plugins
+            const cbTelemetry = lastFinished
+              ? overflowTelemetry({ tokens: lastFinished.tokens, model })
+              : undefined
+            yield* plugin.trigger(
+              "experimental.chat.messages.transform",
+              {
+                sessionID,
+                turn: step,
+                usedTokens: cbTelemetry?.usedTokens,
+                usableBudget: cbTelemetry?.usableBudget,
+                percentUsed: cbTelemetry?.percentUsed,
+              },
+              { messages: msgs },
+            )
+            // kilocode_change end
 
             // kilocode_change — ephemerally inject dynamic editor context into last user message
             KiloSessionPrompt.injectEditorContext({ msgs, lastUser, sessionID, cache: envCache })

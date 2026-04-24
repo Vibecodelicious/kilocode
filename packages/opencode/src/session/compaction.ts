@@ -214,7 +214,9 @@ When constructing the summary, try to stick to this template:
 
       const prompt = compacting.prompt ?? [defaultPrompt, ...compacting.context].join("\n\n")
       const msgs = structuredClone(messages)
-      yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+      // kilocode_change start - Context Bonsai gauge telemetry surfaced to plugins; compaction path passes sessionID only
+      yield* plugin.trigger("experimental.chat.messages.transform", { sessionID: input.sessionID }, { messages: msgs })
+      // kilocode_change end
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, { stripMedia: true })
       const ctx = yield* InstanceState.context
       const msg: MessageV2.Assistant = {

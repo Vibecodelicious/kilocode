@@ -123,11 +123,13 @@ const live: Layer.Layer<
       )
 
       const header = system[0]
+      // kilocode_change start - input shape extended with optional Context Bonsai gauge telemetry; no telemetry emitted at this callsite (system prompt has no per-turn token state yet)
       yield* plugin.trigger(
         "experimental.chat.system.transform",
         { sessionID: input.sessionID, model: input.model },
         { system },
       )
+      // kilocode_change end
       // rejoin to maintain 2-part structure for caching if header unchanged
       if (system.length > 2 && system[0] === header) {
         const rest = system.slice(1)

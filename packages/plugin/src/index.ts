@@ -279,7 +279,15 @@ export interface Hooks {
     },
   ) => Promise<void>
   "experimental.chat.messages.transform"?: (
-    input: {},
+    // kilocode_change start - optional gauge telemetry for Context Bonsai plugin
+    input: {
+      sessionID?: string
+      turn?: number
+      usedTokens?: number
+      usableBudget?: number
+      percentUsed?: number
+    },
+    // kilocode_change end
     output: {
       messages: {
         info: Message
@@ -288,7 +296,16 @@ export interface Hooks {
     },
   ) => Promise<void>
   "experimental.chat.system.transform"?: (
-    input: { sessionID?: string; model: Model },
+    // kilocode_change start - optional gauge telemetry for Context Bonsai plugin
+    input: {
+      sessionID?: string
+      model: Model
+      turn?: number
+      usedTokens?: number
+      usableBudget?: number
+      percentUsed?: number
+    },
+    // kilocode_change end
     output: {
       system: string[]
     },

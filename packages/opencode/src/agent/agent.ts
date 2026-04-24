@@ -367,7 +367,9 @@ export const layer = Layer.effect(
         const language = yield* provider.getLanguage(resolved)
 
         const system = [PROMPT_GENERATE]
+        // kilocode_change start - input shape extended with optional Context Bonsai gauge telemetry; no telemetry emitted at this callsite (no active session token state)
         yield* plugin.trigger("experimental.chat.system.transform", { model: resolved }, { system })
+        // kilocode_change end
         const existing = yield* InstanceState.useEffect(state, (s) => s.list())
 
         // TODO: clean this up so provider specific logic doesnt bleed over
