@@ -4,7 +4,7 @@
   //   "url": "https://enterprise.dev.opencode.ai",
   // },
   // kilocode_change start - Context Bonsai plugin (side-repo, loaded via relative path)
-  "plugin": ["../../../kilo_context_bonsai/src/plugin.ts"],
+  "plugin": ["../../kilo_context_bonsai/src/plugin.ts"],
   // kilocode_change end
   "provider": {
     "kilo": {
