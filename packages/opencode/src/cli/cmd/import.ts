@@ -1,18 +1,24 @@
-import type { Argv } from "yargs"
 import type { Session as SDKSession, Message, Part } from "@kilocode/sdk/v2"
-import { Session } from "../../session"
-import { MessageV2 } from "../../session/message-v2"
-import { cmd } from "./cmd"
-import { bootstrap } from "../bootstrap"
-import { Database } from "../../storage"
-import { SessionTable, MessageTable, PartTable } from "../../session/session.sql"
-import { Instance } from "../../project/instance"
+import { SessionV1 } from "@opencode-ai/core/v1/session"
+import { Session } from "@/session/session"
+import { CliError, effectCmd } from "../effect-cmd"
+import { Database } from "@opencode-ai/core/database/database"
+import { Storage } from "@/storage/storage" // kilocode_change
+import * as Visibility from "@/kilocode/session/visibility" // kilocode_change
+import { hasIngestOwnerRecord } from "@/kilocode/session/ingest-owner" // kilocode_change
+import { SessionTable, MessageTable, PartTable } from "@opencode-ai/core/session/sql"
+import { InstanceRef } from "@/effect/instance-ref"
 import { EOL } from "os"
-import { Filesystem } from "../../util"
-import { AppRuntime } from "@/effect/app-runtime"
-import { Log } from "../../util"
+import path from "path"
+import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Effect, Schema } from "effect"
+import * as Log from "@opencode-ai/core/util/log" // kilocode_change
+import type { InstanceContext } from "@/project/instance-context"
 
-const log = Log.create({ service: "import" })
+const log = Log.create({ service: "import" }) // kilocode_change
+
+const decodeMessageInfo = Schema.decodeUnknownSync(SessionV1.Info)
+const decodePart = Schema.decodeUnknownSync(SessionV1.Part)
 
 /** Discriminated union returned by the ShareNext API (GET /api/shares/:id/data) */
 export type ShareData =
@@ -23,9 +29,9 @@ export type ShareData =
   | { type: "model"; data: unknown }
 
 // kilocode_change start
-/** Extract share ID from a Kilo share URL like https://app.kilo.ai/s/abc123 */
+/** Extract share token from a Kilo share URL like https://app.kilo.ai/s/<jwt> */
 export function parseShareUrl(url: string): string | null {
-  const match = url.match(/^https?:\/\/app\.kilo\.ai\/s\/([a-zA-Z0-9_-]+)$/)
+  const match = url.match(/^https?:\/\/app\.kilo\.ai\/s\/([A-Za-z0-9_.-]+)$/)
   return match ? match[1] : null
 }
 // kilocode_change end
@@ -36,6 +42,17 @@ export function shouldAttachShareAuthHeaders(shareUrl: string, accountBaseUrl: s
   } catch {
     return false
   }
+}
+
+export function formatImportFileError(file: string, error: FSUtil.Error) {
+  if (error._tag === "PlatformError") {
+    if (error.reason._tag === "NotFound") return `File not found: ${file}`
+    if (error.reason._tag === "PermissionDenied") return `Failed to read file: Permission denied`
+    return `Failed to read file: ${error.message}`
+  }
+
+  const detail = error.cause instanceof Error ? error.cause.message : error.message
+  return `Invalid JSON in ${file}: ${detail}`
 }
 
 /**
@@ -114,128 +131,155 @@ export async function bootstrapImportedSessionIngest(
       warn(ingestBootstrapWarning(sessionId, error))
     })
 }
-// kilocode_change end
 
-export const ImportCommand = cmd({
-  command: "import <file>",
-  describe: "import session data from JSON file or URL",
-  builder: (yargs: Argv) => {
-    return yargs.positional("file", {
-      describe: "path to JSON file or share URL",
-      type: "string",
-      demandOption: true,
-    })
-  },
-  handler: async (args) => {
-    await bootstrap(process.cwd(), async () => {
-      let exportData:
-        | {
-            info: SDKSession
-            messages: Array<{
-              info: Message
-              parts: Part[]
-            }>
-          }
-        | undefined
+type ImportRow = typeof SessionTable.$inferInsert & { id: Session.Info["id"] }
 
-      const isUrl = args.file.startsWith("http://") || args.file.startsWith("https://")
+export const storeImportedSession = Effect.fn("Cli.import.store")(function* (
+  row: ImportRow,
+  messages: ExportData["messages"],
+) {
+  const { db } = yield* Database.Service
+  const storage = yield* Storage.Service
+  const inserted = yield* db
+    .transaction(
+      (tx) =>
+        Effect.gen(function* () {
+          // A deleted session can still have an ingest owner.
+          if (yield* hasIngestOwnerRecord(storage, row.id)) return false
+          const stored = yield* tx
+            .insert(SessionTable)
+            .values(row)
+            .onConflictDoNothing({ target: SessionTable.id })
+            .returning({ id: SessionTable.id })
+            .get()
+          if (!stored) return false
 
-      if (isUrl) {
-        // kilocode_change start
-        const slug = parseShareUrl(args.file)
-        if (!slug) {
-          process.stdout.write(`Invalid URL format. Expected: https://app.kilo.ai/s/<id>`)
-          process.stdout.write(EOL)
-          return
-        }
-
-        const base = process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai"
-        const response = await fetch(`${base}/session/${encodeURIComponent(slug)}`)
-
-        if (!response.ok) {
-          process.stdout.write(`Failed to fetch share data: ${response.statusText}`)
-          process.stdout.write(EOL)
-          return
-        }
-
-        const data = await response.json()
-
-        if (!data || typeof data !== "object" || !data.info || !data.messages || !Array.isArray(data.messages)) {
-          process.stdout.write(`Share not found or empty: ${slug}`)
-          process.stdout.write(EOL)
-          return
-        }
-
-        exportData = data
-        // kilocode_change end
-      } else {
-        exportData = await Filesystem.readJson<NonNullable<typeof exportData>>(args.file).catch(() => undefined)
-        if (!exportData) {
-          process.stdout.write(`File not found: ${args.file}`)
-          process.stdout.write(EOL)
-          return
-        }
-      }
-
-      if (!exportData) {
-        process.stdout.write(`Failed to read session data`)
-        process.stdout.write(EOL)
-        return
-      }
-
-      const info = Session.Info.parse({
-        ...exportData.info,
-        projectID: Instance.project.id,
-      })
-      const row = Session.toRow(info)
-      Database.use((db) =>
-        db
-          .insert(SessionTable)
-          .values(row)
-          .onConflictDoUpdate({ target: SessionTable.id, set: { project_id: row.project_id } })
-          .run(),
-      )
-
-      for (const msg of exportData.messages) {
-        const msgInfo = MessageV2.Info.parse(msg.info)
-        const { id, sessionID: _, ...msgData } = msgInfo
-        Database.use((db) =>
-          db
-            .insert(MessageTable)
-            .values({
+          for (const msg of messages) {
+            const msgInfo = decodeMessageInfo(msg.info)
+            const { id, sessionID: _, ...msgData } = msgInfo
+            const messageRow: typeof MessageTable.$inferInsert = {
               id,
               session_id: row.id,
               time_created: msgInfo.time?.created ?? Date.now(),
-              data: msgData,
-            })
-            .onConflictDoNothing()
-            .run(),
-        )
+              data:
+                msgData.role === "user"
+                  ? { ...msgData, summary: msgData.summary && { ...msgData.summary, diffs: [...msgData.summary.diffs] } }
+                  : msgData,
+            }
+            yield* tx.insert(MessageTable).values(messageRow).run()
 
-        for (const part of msg.parts) {
-          const partInfo = MessageV2.Part.parse(part)
-          const { id: partId, sessionID: _s, messageID, ...partData } = partInfo
-          Database.use((db) =>
-            db
-              .insert(PartTable)
-              .values({
-                id: partId,
-                message_id: messageID,
-                session_id: row.id,
-                data: partData,
-              })
-              .onConflictDoNothing()
-              .run(),
-          )
-        }
-      }
+            for (const part of msg.parts) {
+              const { id: partId, sessionID: _s, messageID: _m, ...partData } = decodePart(part)
+              yield* tx
+                .insert(PartTable)
+                .values({
+                  id: partId,
+                  message_id: id,
+                  session_id: row.id,
+                  data: partData,
+                })
+                .run()
+            }
+          }
+          return true
+        }),
+      { behavior: "immediate" },
+    )
+    .pipe(Effect.orDie)
 
-      // kilocode_change start
-      await bootstrapImportedSessionIngest(exportData.info.id)
-      // kilocode_change end
+  if (!inserted) {
+    return yield* new CliError({ message: `Session ID already exists locally, import skipped: ${row.id}` })
+  }
+  yield* Visibility.forget(storage, row.id)
+})
+// kilocode_change end
 
-      process.stdout.write(`Imported session: ${exportData.info.id}`)
+type ExportData = { info: SDKSession; messages: Array<{ info: Message; parts: Part[] }> }
+
+export const ImportCommand = effectCmd({
+  command: "import <file>",
+  describe: "import session data from JSON file or URL",
+  builder: (yargs) =>
+    yargs.positional("file", {
+      describe: "path to JSON file or share URL",
+      type: "string",
+      demandOption: true,
+    }),
+  handler: Effect.fn("Cli.import")(function* (args) {
+    const ctx = yield* InstanceRef
+    if (!ctx) return yield* Effect.die("InstanceRef not provided")
+    return yield* runImport(args.file, ctx)
+  }),
+})
+
+const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: InstanceContext) {
+  const fs = yield* FSUtil.Service
+
+  let exportData: ExportData | undefined
+
+  const isUrl = file.startsWith("http://") || file.startsWith("https://")
+
+  if (isUrl) {
+    // kilocode_change start - Migrate to upstream ShareNext architecture #10281
+    const slug = parseShareUrl(file)
+    if (!slug) {
+      process.stdout.write(`Invalid URL format. Expected: https://app.kilo.ai/s/<id>`)
       process.stdout.write(EOL)
+      return
+    }
+
+    const base = process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai"
+    const response = yield* Effect.tryPromise({
+      try: () => fetch(`${base}/session/${encodeURIComponent(slug)}`),
+      catch: (e) =>
+        new CliError({
+          message: `Failed to fetch share data: ${e instanceof Error ? e.message : String(e)}`,
+        }),
     })
-  },
+
+    if (!response.ok) {
+      process.stdout.write(`Failed to fetch share data: ${response.statusText}`)
+      process.stdout.write(EOL)
+      return
+    }
+
+    const data = yield* Effect.tryPromise({
+      try: () => response.json() as Promise<ExportData>,
+      catch: () => new CliError({ message: "Share data was not valid JSON" }),
+    })
+
+    if (!data || typeof data !== "object" || !data.info || !data.messages || !Array.isArray(data.messages)) {
+      process.stdout.write(`Share not found or empty: ${slug}`)
+      process.stdout.write(EOL)
+      return
+    }
+
+    exportData = data
+    // kilocode_change end
+  } else {
+    exportData = (yield* fs
+      .readJson(file)
+      .pipe(Effect.mapError((error) => new CliError({ message: formatImportFileError(file, error) })))) as ExportData
+  }
+
+  if (!exportData) {
+    process.stdout.write(`Failed to read session data`)
+    process.stdout.write(EOL)
+    return
+  }
+
+  const info = Schema.decodeUnknownSync(Session.Info)({
+    ...exportData.info,
+    projectID: ctx.project.id,
+    directory: ctx.directory,
+    path: path.relative(path.resolve(ctx.worktree), ctx.directory).replaceAll("\\", "/"),
+  }) as Session.Info
+  yield* storeImportedSession(Session.toRow(info), exportData.messages)
+
+  // kilocode_change start
+  yield* Effect.promise(() => bootstrapImportedSessionIngest(info.id))
+  // kilocode_change end
+
+  process.stdout.write(`Imported session: ${exportData.info.id}`)
+  process.stdout.write(EOL)
 })

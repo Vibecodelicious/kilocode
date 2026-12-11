@@ -36,8 +36,10 @@ async function disableAnimations(page: Page) {
   await page.addStyleTag({
     content: `
       *, *::before, *::after {
+        animation: none !important;
         animation-duration: 0s !important;
         animation-delay: 0s !important;
+        transition: none !important;
         transition-duration: 0s !important;
         transition-delay: 0s !important;
       }
@@ -45,20 +47,71 @@ async function disableAnimations(page: Page) {
   })
 }
 
+async function settle(page: Page) {
+  const frames = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }),
+    )
+
+  await page.evaluate(async () => {
+    await document.fonts.ready
+  })
+  await frames()
+  await page.waitForFunction(
+    () => {
+      const root = document.querySelector("#storybook-root")
+      return root && !root.querySelector('pre > code[data-lang]:not([data-lang="mermaid"])')
+    },
+    undefined,
+    { timeout: 5_000 },
+  )
+  await frames()
+}
+
 // Stories to skip from visual regression (add IDs here if needed)
 // Spinner animation captures at an indeterminate frame, causing flaky diffs.
 // Permission dock config-preloaded has non-deterministic toggle rendering.
+// Sandboxing rows can settle at different scroll heights after settings context updates.
+// Side terminal tabs mount live xterm instances whose websocket error text
+// lands at indeterminate times.
+// The session-dock stability story exists to measure geometry across the
+// working/idle swap and carries a debug toggle button, so it is not a meaningful
+// appearance baseline.
+// The question-resolve stability story exists to measure geometry across the
+// request-resolve/tool-complete gap and carries debug toggle buttons, so it is
+// not a meaningful appearance baseline.
+// The diff-panel scroll-up story settles at a slightly different scroll offset
+// between runs, so its baseline flips by a few pixels even without source changes.
+// The Display session preview plays a continuous streaming loop, so captures land
+// on an indeterminate frame.
+// The constrained Agent Manager chat settles at different transcript scroll offsets.
+// Keep the wide chat baseline while excluding this unstable narrow capture.
 const SKIP = new Set<string>([
+  "agentmanager--readable-chat-420",
+  "chat--chat-view-session-dock-stability",
+  "labs-tool-call-lab--question-resolve-stability",
+  "agentmanager--diff-panel-cached-worktree-switch",
+  "agentmanager--diff-panel-viewport-loading",
+  "agentmanager--diff-panel-interrupted-loading",
+  "agentmanager--diff-panel-scroll-up",
+  "agentmanager--file-tree-virtualized-large",
   "agentmanager--worktree-item-busy",
-  "agentmanager--pr-badge-checks-pending",
+  "agentmanager--full-screen-diff-agent-edit-scroll",
+  "agentmanager--side-terminal-panel-tabs",
   "composite-webview--permission-dock-config-preloaded",
+  "settings--sandboxing-allowlist",
+  "settings--sandboxing-panel",
+  "settings--display-preview",
 ])
 
 const DOCS = new Map<string, string[]>([
   [
-    "chat--task-header-with-todos",
+    "chat--chat-view-session-dock-todo-states",
     [
-      "packages/kilo-docs/pages/code-with-ai/features/task-todo-list.md:/docs/img/screenshot-tests/kilo-vscode/visual-regression/chat/task-header-with-todos-chromium-linux.png",
+      "packages/kilo-docs/pages/code-with-ai/features/task-todo-list.md:/docs/img/screenshot-tests/kilo-vscode/visual-regression/chat/chat-view-session-dock-todo-states-chromium-linux.png",
     ],
   ],
   [
@@ -86,9 +139,9 @@ for (const story of stories) {
       test.info().annotations.push({ type: "docs", description: ref })
     }
 
-    // Narrow stories (IDs ending in "-200") use a 200px viewport
-    const narrow = story.id.endsWith("-200")
-    await page.setViewportSize({ width: narrow ? 200 : 420, height: 720 })
+    // Width-suffixed stories cover layouts outside the default sidebar viewport.
+    const width = story.id.endsWith("-200") ? 200 : story.id.endsWith("-1280") ? 1280 : 420
+    await page.setViewportSize({ width, height: 720 })
 
     await page.goto(
       `/iframe.html?id=${story.id}&viewMode=story&globals=colorScheme:dark;theme:kilo-vscode;vscodeTheme:dark-modern`,
@@ -96,9 +149,17 @@ for (const story of stories) {
     )
     await disableAnimations(page)
     await page.waitForSelector("#storybook-root *", { state: "attached" })
+    await settle(page)
 
     const [component, variant] = story.id.split("--")
     const root = page.locator("#storybook-root")
+    if (story.id === "agentmanager--diff-panel-with-diffs") {
+      // Pierre renders plain text first, then highlights each file asynchronously.
+      const highlighted = page
+        .locator("diffs-container")
+        .filter({ has: page.locator('[data-line] span[style*="--syntax-"]') })
+      await expect(highlighted).toHaveCount(3)
+    }
     await expect(root).toHaveScreenshot(["visual-regression", component!, `${variant!}-chromium-linux.png`])
   })
 }

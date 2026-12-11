@@ -7,6 +7,7 @@ import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { Dialog } from "@kilocode/kilo-ui/dialog"
 import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
+import { localeToBcp47 } from "../../context/language-utils"
 import { generateQRCode } from "../../utils/qrcode"
 import type { DeviceAuthStatus } from "../../types/messages"
 
@@ -16,6 +17,9 @@ interface DeviceAuthCardProps {
   verificationUrl?: string
   expiresIn?: number
   error?: string
+  retryAfterSeconds?: number
+  /** Reconnect keeps the existing account; the card says so instead of offering a fresh sign-in. */
+  kind?: "reconnect"
   onCancel: () => void
   onRetry: () => void
 }
@@ -55,7 +59,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
   const vscode = useVSCode()
   const language = useLanguage()
   const dialog = useDialog()
-  const [timeRemaining, setTimeRemaining] = createSignal(props.expiresIn ?? 900)
+  const [timeRemaining, setTimeRemaining] = createSignal(props.expiresIn ?? 600)
   const [qrDataUrl, setQrDataUrl] = createSignal("")
 
   // Countdown timer
@@ -63,7 +67,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
     if (props.status !== "pending") {
       return
     }
-    setTimeRemaining(props.expiresIn ?? 900)
+    setTimeRemaining(props.expiresIn ?? 600)
     const interval = setInterval(() => {
       setTimeRemaining((prev) => Math.max(0, prev - 1))
     }, 1000)
@@ -98,7 +102,15 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
     }
   }
 
-  const errorSummary = () => compactError(props.error, language.t("deviceAuth.status.failed"))
+  const errorSummary = () => {
+    if (props.retryAfterSeconds === undefined) return compactError(props.error, language.t("deviceAuth.status.failed"))
+    const format = new Intl.NumberFormat(localeToBcp47(language.locale()), {
+      style: "unit",
+      unit: "second",
+      unitDisplay: "long",
+    })
+    return language.t("deviceAuth.error.rateLimited", { delay: format.format(props.retryAfterSeconds) })
+  }
 
   const hasErrorDetails = () => {
     if (!props.error) return false
@@ -127,7 +139,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               color: "var(--vscode-foreground)",
               border: "1px solid var(--border-weak-base, var(--vscode-panel-border))",
               "border-radius": "6px",
-              "font-size": "12px",
+              "font-size": "var(--kilo-font-size-12)",
               "line-height": "1.5",
               "white-space": "pre-wrap",
               "word-break": "break-word",
@@ -155,10 +167,14 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
         <Card>
           <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
             <Spinner style={{ width: "14px", height: "14px" }} />
-            <span style={{ "font-size": "13px", color: "var(--vscode-descriptionForeground)" }}>
+            <span style={{ "font-size": "var(--kilo-font-size-13)", color: "var(--vscode-descriptionForeground)" }}>
               {language.t("deviceAuth.status.initiating")}
             </span>
           </div>
+          {/* The card must always be escapable: a preflight or confirmation can outlive its client. */}
+          <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
+            {language.t("common.cancel")}
+          </Button>
         </Card>
       </Match>
 
@@ -167,21 +183,21 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
         <Card>
           <h3
             style={{
-              "font-size": "15px",
+              "font-size": "var(--kilo-font-size-15)",
               "font-weight": "600",
               color: "var(--vscode-foreground)",
               margin: "0 0 16px 0",
               "text-align": "center",
             }}
           >
-            {language.t("deviceAuth.title")}
+            {language.t(props.kind === "reconnect" ? "deviceAuth.title.reconnect" : "deviceAuth.title")}
           </h3>
 
           {/* Step 1: URL */}
           <div style={{ "margin-bottom": "12px" }}>
             <p
               style={{
-                "font-size": "12px",
+                "font-size": "var(--kilo-font-size-12)",
                 "font-weight": "600",
                 color: "var(--vscode-descriptionForeground)",
                 margin: "0 0 6px 0",
@@ -205,7 +221,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
                   border: "1px solid var(--vscode-input-border, var(--vscode-panel-border))",
                   "border-radius": "3px",
                   padding: "6px 8px",
-                  "font-size": "12px",
+                  "font-size": "var(--kilo-font-size-12)",
                   color: "var(--vscode-input-foreground)",
                   overflow: "hidden",
                   "text-overflow": "ellipsis",
@@ -254,7 +270,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
             <div style={{ "margin-bottom": "16px" }}>
               <p
                 style={{
-                  "font-size": "12px",
+                  "font-size": "var(--kilo-font-size-12)",
                   "font-weight": "600",
                   color: "var(--vscode-descriptionForeground)",
                   margin: "0 0 6px 0",
@@ -278,7 +294,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               >
                 <span
                   style={{
-                    "font-size": "24px",
+                    "font-size": "var(--kilo-font-size-24)",
                     "font-weight": "700",
                     "font-family": "var(--vscode-editor-font-family, monospace)",
                     "letter-spacing": "4px",
@@ -289,7 +305,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
                 </span>
                 <p
                   style={{
-                    "font-size": "11px",
+                    "font-size": "var(--kilo-font-size-11)",
                     color: "var(--vscode-descriptionForeground)",
                     margin: "4px 0 0 0",
                   }}
@@ -313,7 +329,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
             <Spinner style={{ width: "12px", height: "12px" }} />
             <span
               style={{
-                "font-size": "12px",
+                "font-size": "var(--kilo-font-size-12)",
                 color: "var(--vscode-descriptionForeground)",
               }}
             >
@@ -332,10 +348,10 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
       <Match when={props.status === "success"}>
         <Card>
           <div style={{ "text-align": "center" }}>
-            <span style={{ "font-size": "24px" }}>✅</span>
+            <span style={{ "font-size": "var(--kilo-font-size-24)" }}>✅</span>
             <p
               style={{
-                "font-size": "14px",
+                "font-size": "var(--kilo-font-size-14)",
                 "font-weight": "600",
                 color: "var(--vscode-foreground)",
                 margin: "8px 0 0 0",
@@ -351,10 +367,10 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
       <Match when={props.status === "error"}>
         <Card>
           <div style={{ "text-align": "center" }}>
-            <span style={{ "font-size": "24px" }}>❌</span>
+            <span style={{ "font-size": "var(--kilo-font-size-24)" }}>❌</span>
             <p
               style={{
-                "font-size": "13px",
+                "font-size": "var(--kilo-font-size-13)",
                 color: "var(--vscode-errorForeground)",
                 margin: "8px 0 12px 0",
               }}
@@ -386,7 +402,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
           <div style={{ "text-align": "center" }}>
             <p
               style={{
-                "font-size": "13px",
+                "font-size": "var(--kilo-font-size-13)",
                 color: "var(--vscode-descriptionForeground)",
                 margin: "0 0 12px 0",
               }}

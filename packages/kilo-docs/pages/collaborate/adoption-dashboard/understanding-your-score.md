@@ -22,7 +22,6 @@ This dimension measures the regularity of AI tool usage across your team, normal
 **Signals measured:**
 
 - Agent interactions per day
-- Autocomplete acceptance
 - Cloud Agent sessions
 - Reviewer Agent runs
 
@@ -67,13 +66,13 @@ This dimension captures reach and rollout—how many team members are using AI a
 
 Your score falls into one of five tiers:
 
-| Score Range | Tier                     | What It Means                                                                                               |
-| ----------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| **0–20**    | Minimal adoption         | AI usage is sporadic or experimental. Most developers aren't using AI tools regularly.                      |
-| **21–50**   | Early adoption           | Some developers have incorporated AI into their workflow, but it's not yet team-wide.                       |
-| **51–75**   | Growing adoption         | AI is becoming a standard part of how the team works. Most developers use it, though depth varies.          |
-| **76–90**   | Strong adoption          | AI is deeply integrated into development workflows. Teams at this level trust and depend on AI suggestions. |
-| **91–100**  | AI-first engineering org | AI is central to how the team ships code. Usage is high, broad, and deeply integrated.                      |
+| Score Range | Tier | What It Means |
+|---|---|---|
+| **0–20** | Minimal adoption | AI usage is sporadic or experimental. Most developers aren't using AI tools regularly. |
+| **21–50** | Early adoption | Some developers have incorporated AI into their workflow, but it's not yet team-wide. |
+| **51–75** | Growing adoption | AI is becoming a standard part of how the team works. Most developers use it, though depth varies. |
+| **76–90** | Strong adoption | AI is deeply integrated into development workflows. Teams at this level trust and depend on AI suggestions. |
+| **91–100** | AI-first engineering org | AI is central to how the team ships code. Usage is high, broad, and deeply integrated. |
 
 ## How Scores Are Calculated
 
@@ -95,7 +94,7 @@ Scores use a **weekly rolling window** for stability. This smooths out day-to-da
 
 The score aggregates event streams from multiple surfaces:
 
-- **IDE** — Autocomplete and coding agent interactions
+- **IDE** — Coding agent interactions
 - **CLI** — Terminal-based AI usage
 - **Reviewer Agent** — AI-assisted code reviews
 - **Cloud Agent** — Browser-based AI sessions

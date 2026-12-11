@@ -19,6 +19,8 @@ import {
   toggleAnswer,
   tr,
 } from "./question-dock-utils"
+import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
+import { isTextControl } from "../../utils/focus"
 
 export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => {
   const session = useSession()
@@ -29,7 +31,10 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
 
   const [store, setStore] = createStore({
     tab: 0,
-    answers: [] as string[][],
+    answers: questions().map((q) => {
+      const option = !q.multiple && q.options.find((opt) => opt.label === q.default)
+      return option ? [option.label] : []
+    }),
     custom: [] as string[],
     kinds: [] as Record<string, "option" | "custom">[],
     editing: false,
@@ -57,8 +62,10 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
   const input = createMemo(() => store.custom[store.tab] ?? "")
   const multi = createMemo(() => question()?.multiple === true)
   const customPicked = createMemo(() => {
+    if (!multi() && store.editing) return true
     const value = input()
     if (!value) return false
+    if (store.kinds[store.tab]?.[value] !== "custom") return false
     return store.answers[store.tab]?.includes(value) ?? false
   })
 
@@ -94,7 +101,9 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
   const reply = (answers: string[][]) => {
     if (store.sending) return
     setStore("sending", true)
-    session.replyToQuestion(props.request.id, answers)
+    // Nothing is posted for a request that already left the pending list; drop
+    // the sending state so a held card stays usable instead of staying latched.
+    if (!session.replyToQuestion(props.request.id, answers)) setStore("sending", false)
     focusPrompt()
     // prevAgent is intentionally left set until either questionError (rollback)
     // or the question is dismissed (success — the question unmounts, so no cleanup needed)
@@ -107,18 +116,22 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       prevAgent = undefined
     }
     setStore("sending", true)
-    session.rejectQuestion(props.request.id)
+    if (!session.rejectQuestion(props.request.id)) setStore("sending", false)
     focusPrompt()
   }
 
   const submit = () => {
+    if (store.sending) return
+    syncAgent(store.answers)
     reply(questions().map((_, i) => [...(store.answers[i] ?? [])]))
   }
+
+  const close = () => setStore("editing", false)
 
   const back = () => {
     if (store.sending || store.tab <= 0) return
     setStore("tab", store.tab - 1)
-    setStore("editing", false)
+    close()
   }
 
   const syncAgent = (answers: string[][], kinds: Record<string, "option" | "custom">[] = store.kinds) => {
@@ -148,6 +161,13 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
 
     syncAgent(answers, kinds)
 
+    // Cost alerts use a single affirmative option and should respond on click.
+    // Normal questions keep the explicit Submit flow.
+    if (single() && props.request.autoSubmit) {
+      reply(answers)
+      return
+    }
+
     const outcome = pickOutcome({ single: single(), multi: multi(), custom })
     if (outcome.kind === "advance") {
       setStore("tab", store.tab + 1)
@@ -170,14 +190,32 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
 
   const selectTab = (index: number) => {
     setStore("tab", index)
-    setStore("editing", false)
+    close()
+  }
+
+  const selectCustom = () => {
+    if (store.sending) return
+    if (!multi()) {
+      const answer = store.answers[store.tab]?.[0]
+      if (answer && store.kinds[store.tab]?.[answer] !== "custom") {
+        const answers = [...store.answers]
+        answers[store.tab] = []
+        setStore("answers", answers)
+
+        const kinds = [...store.kinds]
+        kinds[store.tab] = {}
+        setStore("kinds", kinds)
+        syncAgent(answers, kinds)
+      }
+    }
+    setStore("editing", true)
   }
 
   const selectOption = (optIndex: number) => {
     if (store.sending) return
 
     if (optIndex === options().length) {
-      setStore("editing", true)
+      selectCustom()
       return
     }
 
@@ -187,10 +225,24 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       toggle(opt.label)
       return
     }
+    close()
     pick(opt.label)
   }
 
   const onKey = (e: KeyboardEvent) => {
+    if (
+      single() &&
+      question()?.options.some((opt) => opt.label === question()?.default) &&
+      isEnterKeyCommitNotIme(e) &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.target as HTMLElement).matches("button[data-picked='true']:not([data-custom])")
+    ) {
+      e.preventDefault()
+      e.stopPropagation()
+      submit()
+      return
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
     if ((e.target as HTMLElement).tagName === "INPUT") return
     e.preventDefault()
@@ -217,7 +269,7 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
 
     const value = input().trim()
     if (!value) {
-      setStore("editing", false)
+      close()
       return
     }
 
@@ -235,12 +287,12 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       kinds[store.tab] = current
       setStore("kinds", kinds)
       syncAgent(answers, kinds)
-      setStore("editing", false)
+      close()
       return
     }
 
     pick(value, true)
-    setStore("editing", false)
+    close()
     if (single()) submit()
   }
 
@@ -259,13 +311,17 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       e.preventDefault()
       e.stopPropagation()
       if (store.editing) {
-        setStore("editing", false)
+        close()
+        return
+      }
+      if (props.request.dismissResponse === "continue") {
+        session.closeQuestion(props.request.id)
         return
       }
       reject()
       return
     }
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    if (isEnterKeyCommitNotIme(e) && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       e.stopPropagation()
       if (store.sending) return
@@ -284,8 +340,10 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
     void store.tab
     if (store.collapsed || store.editing || confirm()) return
     requestAnimationFrame(() => {
-      if (!document.hasFocus()) return
-      const btn = root?.querySelector<HTMLButtonElement>("button[data-slot='question-option']:not(:disabled)")
+      if (!document.hasFocus() || isTextControl(document.activeElement) || !root?.isConnected) return
+      const selector = "button[data-slot='question-option']:not(:disabled)"
+      const picked = root?.querySelector<HTMLButtonElement>(`${selector}[data-picked='true']`)
+      const btn = picked ?? root?.querySelector<HTMLButtonElement>(selector)
       btn?.focus({ preventScroll: true })
     })
   })
@@ -295,6 +353,7 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       ref={root}
       data-component="question-dock"
       data-collapsed={store.collapsed ? "true" : "false"}
+      data-tone={props.request.tone}
       onClick={(e: MouseEvent) => e.stopPropagation()}
       onKeyDown={onRoot}
     >
@@ -303,7 +362,9 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
         <div data-slot="question-dock-header-content">
           <div data-slot="question-header-title">{summary()}</div>
           <Show when={store.collapsed}>
-            <div data-slot="question-collapsed-preview">{questionText()}</div>
+            <div data-slot="question-collapsed-preview" dir="auto">
+              {questionText()}
+            </div>
           </Show>
         </div>
         <div data-slot="question-header-actions" onClick={(e: MouseEvent) => e.stopPropagation()}>
@@ -346,7 +407,9 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
       <div data-slot="question-dock-body" inert={store.collapsed || undefined}>
         <div data-slot="question-dock-body-inner">
           <Show when={!confirm()}>
-            <div data-slot="question-text">{questionText()}</div>
+            <div data-slot="question-text" dir="auto">
+              {questionText()}
+            </div>
             <Show when={multi()} fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}>
               <div data-slot="question-hint">{language.t("ui.question.multiHint")}</div>
             </Show>
@@ -374,9 +437,13 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
                         </span>
                       </span>
                       <span data-slot="question-option-main">
-                        <span data-slot="option-label">{localized.label()}</span>
+                        <span data-slot="option-label" dir="auto">
+                          {localized.label()}
+                        </span>
                         <Show when={localized.description()}>
-                          <span data-slot="option-description">{localized.description()}</span>
+                          <span data-slot="option-description" dir="auto">
+                            {localized.description()}
+                          </span>
                         </Show>
                       </span>
                     </button>
@@ -425,6 +492,7 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
                       placeholder={language.t("ui.question.custom.placeholder")}
                       value={input()}
                       disabled={store.sending}
+                      onFocus={selectCustom}
                       onInput={(e) => {
                         const inputs = [...store.custom]
                         inputs[store.tab] = e.currentTarget.value
@@ -434,13 +502,7 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
                     <Button type="submit" variant="primary" size="small" disabled={store.sending}>
                       {multi() ? language.t("ui.common.add") : language.t("ui.common.submit")}
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="small"
-                      disabled={store.sending}
-                      onClick={() => setStore("editing", false)}
-                    >
+                    <Button type="button" variant="ghost" size="small" disabled={store.sending} onClick={close}>
                       {language.t("ui.common.cancel")}
                     </Button>
                   </form>
@@ -458,8 +520,10 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
                   const answered = () => Boolean(value())
                   return (
                     <div data-slot="review-item">
-                      <span data-slot="review-label">{tr(language.t, q.questionKey, q.question)}</span>
-                      <span data-slot="review-value" data-answered={answered()}>
+                      <span data-slot="review-label" dir="auto">
+                        {tr(language.t, q.questionKey, q.question)}
+                      </span>
+                      <span data-slot="review-value" data-answered={answered()} dir="auto">
                         {answered() ? value() : language.t("ui.question.review.notAnswered")}
                       </span>
                     </div>
@@ -472,36 +536,38 @@ export const QuestionDock: Component<{ request: QuestionRequest }> = (props) => 
           {/* Footer row — inside the same box */}
           <div data-slot="question-dock-footer">
             <Button variant="ghost" size="small" onClick={reject} disabled={store.sending}>
-              {language.t("ui.common.dismiss")}
+              {props.request.rejectLabel ?? language.t("ui.common.dismiss")}
             </Button>
-            <div data-slot="question-footer-actions">
-              <Show when={store.tab > 0}>
-                <Button variant="secondary" size="small" onClick={back} disabled={store.sending}>
-                  {language.t("ui.common.back")}
-                </Button>
-              </Show>
-              <Show
-                when={confirm()}
-                fallback={
-                  <Button
-                    variant={last() && single() ? "primary" : "secondary"}
-                    size="small"
-                    onClick={last() && single() ? submit : () => selectTab(store.tab + 1)}
-                    disabled={store.sending || (!confirm() && (store.answers[store.tab]?.length ?? 0) === 0)}
-                  >
-                    {last() && single()
-                      ? language.t("ui.common.submit")
-                      : last()
-                        ? language.t("common.review")
-                        : language.t("ui.common.next")}
+            <Show when={!store.editing}>
+              <div data-slot="question-footer-actions">
+                <Show when={store.tab > 0}>
+                  <Button variant="secondary" size="small" onClick={back} disabled={store.sending}>
+                    {language.t("ui.common.back")}
                   </Button>
-                }
-              >
-                <Button variant="primary" size="small" onClick={submit} disabled={store.sending}>
-                  {language.t("ui.common.submit")}
-                </Button>
-              </Show>
-            </div>
+                </Show>
+                <Show
+                  when={confirm()}
+                  fallback={
+                    <Button
+                      variant={last() && single() ? "primary" : "secondary"}
+                      size="small"
+                      onClick={last() && single() ? submit : () => selectTab(store.tab + 1)}
+                      disabled={store.sending || (!confirm() && (store.answers[store.tab]?.length ?? 0) === 0)}
+                    >
+                      {last() && single()
+                        ? language.t("ui.common.submit")
+                        : last()
+                          ? language.t("common.review")
+                          : language.t("ui.common.next")}
+                    </Button>
+                  }
+                >
+                  <Button variant="primary" size="small" onClick={submit} disabled={store.sending}>
+                    {language.t("ui.common.submit")}
+                  </Button>
+                </Show>
+              </div>
+            </Show>
           </div>
         </div>
       </div>

@@ -1,4 +1,6 @@
 ---
+title: "Using the Kilo Code Provider"
+description: "The built-in Kilo Code provider gives you access to top AI models with one account. Setup and sign-in guide."
 sidebar_label: Kilo Code Provider
 ---
 
@@ -57,6 +59,8 @@ With the Kilo Code provider, if you sign up with Google you can also connect oth
 2. Select [**Connected Accounts**](https://app.kilo.ai/connected-accounts)
 3. Under "Link a New account" select the type of account to link
 4. Complete the OAuth authorization, and you'll see your connected accounts!
+
+If you sign in with a new method whose email already belongs to a Kilo account, Kilo creates a short-lived pending link instead of stopping with an error. It asks you to confirm that you own the existing account before adding the method, using a code sent to the account's email address or a sign-in with a method the account already has. Nothing is attached until you confirm from the same browser or app; an email alone cannot approve the link.
 
 <!-- <img src="/docs/img/kilo-provider/connected-accounts.png" alt="Connect account screen" width="600" /> -->
 

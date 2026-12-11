@@ -1,15 +1,20 @@
-// kilocode_change - new file
 import { afterEach, describe, expect, test } from "bun:test"
 import path from "path"
+import { Effect, Layer } from "effect"
 import { ConfigValidation } from "../../src/kilocode/config-validation"
-import { Instance } from "../../src/project/instance"
-import { Config } from "../../src/config"
-import { Filesystem } from "../../src/util"
-import { tmpdir } from "../fixture/fixture"
+import { Config } from "../../src/config/config"
+import { AppRuntime } from "../../src/effect/app-runtime"
+import { Filesystem } from "../../src/util/filesystem"
+import { disposeAllInstances, provideTestInstance, TestInstance, tmpdir } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(Layer.empty)
 
 afterEach(async () => {
-  await Instance.disposeAll()
+  await disposeAllInstances()
 })
+
+const check = (filepath: string) => ConfigValidation.check(filepath)
 
 describe("ConfigValidation.check", () => {
   test("returns empty string for non-config files", async () => {
@@ -17,9 +22,9 @@ describe("ConfigValidation.check", () => {
     const filepath = path.join(tmp.path, "src", "index.ts")
     await Filesystem.write(filepath, "export const x = 1")
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toBe("")
   })
@@ -29,9 +34,9 @@ describe("ConfigValidation.check", () => {
     const filepath = path.join(tmp.path, "kilo.json")
     await Filesystem.write(filepath, JSON.stringify({ model: "anthropic/claude-sonnet-4-20250514" }))
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("validated successfully")
@@ -42,9 +47,9 @@ describe("ConfigValidation.check", () => {
     const filepath = path.join(tmp.path, "kilo.json")
     await Filesystem.write(filepath, '{ "model": "test/model" "extra": true }')
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("ERROR")
@@ -54,16 +59,16 @@ describe("ConfigValidation.check", () => {
   test("reports schema validation errors for unknown fields", async () => {
     await using tmp = await tmpdir({ git: true })
     const filepath = path.join(tmp.path, "kilo.json")
-    // Config.Info uses .strict() so unknown fields produce errors
     await Filesystem.write(filepath, JSON.stringify({ notAField: true }))
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("WARNING")
     expect(result).toContain("invalid")
+    expect(result).toContain("notAField")
   })
 
   test("validates valid markdown command", async () => {
@@ -77,9 +82,9 @@ description: A test command
 Do something useful`,
     )
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("validated successfully")
@@ -98,9 +103,9 @@ subtask: "not-a-boolean"
 Do something`,
     )
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("WARNING")
@@ -119,9 +124,9 @@ description: A helper agent
 You are a helpful agent.`,
     )
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toContain("config_validation")
     expect(result).toContain("validated successfully")
@@ -132,9 +137,9 @@ You are a helpful agent.`,
     const filepath = path.join(tmp.path, "AGENTS.md")
     await Filesystem.write(filepath, "# Project agents")
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toBe("")
   })
@@ -144,9 +149,9 @@ You are a helpful agent.`,
     const filepath = path.join(tmp.path, ".kilo", "plans", "plan.md")
     await Filesystem.write(filepath, "# Plan")
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
-      fn: () => ConfigValidation.check(filepath),
+      fn: () => check(filepath),
     })
     expect(result).toBe("")
   })
@@ -169,16 +174,62 @@ Broken agent`,
     const filepath = path.join(tmp.path, "kilo.json")
     await Filesystem.write(filepath, JSON.stringify({ model: "anthropic/claude-sonnet-4-20250514" }))
 
-    const result = await Instance.provide({
+    const result = await provideTestInstance({
       directory: tmp.path,
       fn: async () => {
         // Force config load to populate warnings
-        await Config.get()
-        return ConfigValidation.check(filepath)
+        await AppRuntime.runPromise(Config.Service.use((svc) => svc.get()))
+        return check(filepath)
       },
     })
     expect(result).toContain("Pre-existing config issues")
     expect(result).toContain("broken.md")
     expect(result).toContain("Post-edit validation")
   })
+
+  // write/edit/apply_patch call check() via Effect.promise, which drops the
+  // Effect fiber after the first await inside check. Reproduce that path.
+  async function probe(dir: string, name: string, body: string) {
+    const filepath = path.join(dir, ".kilo", "command", name)
+    await Filesystem.write(filepath, body)
+    return filepath
+  }
+
+  it.instance(
+    "accepts a command file with no frontmatter via Effect.promise",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = yield* Effect.promise(() => probe(test.directory, "probe.md", "just a body, no frontmatter\n"))
+        const result = yield* Effect.promise(() => check(filepath))
+        expect(result).not.toContain("Failed to parse frontmatter")
+        expect(result).not.toContain("No context found for instance")
+        expect(result).toContain("validated successfully")
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "accepts a command file with valid frontmatter via Effect.promise",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = yield* Effect.promise(() =>
+          probe(
+            test.directory,
+            "probe.md",
+            `---
+description: probe
+---
+probe
+`,
+          ),
+        )
+        const result = yield* Effect.promise(() => check(filepath))
+        expect(result).not.toContain("Failed to parse frontmatter")
+        expect(result).not.toContain("No context found for instance")
+        expect(result).toContain("validated successfully")
+      }),
+    { git: true },
+  )
 })

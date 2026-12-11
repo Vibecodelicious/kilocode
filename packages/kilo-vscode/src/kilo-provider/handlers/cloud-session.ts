@@ -9,6 +9,12 @@ import type { KiloClient, Session, TextPartInput, FilePartInput } from "@kilocod
 import type { CloudSessionData, EditorContext } from "../../services/cli-backend/types"
 import { getErrorMessage, sessionToWebview, mapCloudSessionMessageToWebviewMessage } from "../../kilo-provider-utils"
 import type { MessageFile } from "../message-files"
+import { type ReviewMessageData } from "../../shared/review-comments"
+import { feedbackMetadata, type BrowserFeedbackData } from "../../shared/browser-feedback"
+import { mergeInjected } from "../../shared/injected-prompt"
+import { completesWithoutStatus } from "../command-completion"
+
+const TIMEOUT = 30_000
 
 export interface CloudSessionContext {
   readonly client: KiloClient | null
@@ -18,6 +24,7 @@ export interface CloudSessionContext {
     recordMessageSessionId(messageId: string, sessionId: string): void
   }
   postMessage(msg: unknown): void
+  notify?(message: string): void
   getWorkspaceDirectory(sessionId?: string): string
   gatherEditorContext(): Promise<EditorContext>
   runWithMessageConfirmation?<T>(
@@ -62,43 +69,47 @@ export async function handleRequestCloudSessions(
  * Fetch full cloud session data for read-only preview.
  * Transforms the export data into webview message format and sends it back.
  */
-export async function handleRequestCloudSessionData(ctx: CloudSessionContext, sessionId: string): Promise<void> {
-  if (!ctx.client) {
+export async function handleRequestCloudSessionData(
+  ctx: CloudSessionContext,
+  input: { sessionId: string; requestID: string; scope: string; directory: string; current(): boolean },
+): Promise<void> {
+  const { sessionId, requestID } = input
+  const fail = (error: string) => {
+    if (!input.current()) return
     ctx.postMessage({
       type: "cloudSessionImportFailed",
       cloudSessionId: sessionId,
-      error: "Not connected to CLI backend",
+      requestID,
+      error,
     })
-    return
   }
+  if (!ctx.client) return fail("Not connected to CLI backend")
 
   try {
-    const result = await ctx.client.kilo.cloud.session.get({ id: sessionId })
+    const result = await ctx.client.kilo.cloud.session.get(
+      { id: sessionId, directory: input.directory },
+      { signal: AbortSignal.timeout(TIMEOUT) },
+    )
+    if (!input.current()) return
     const data = result.data as CloudSessionData | undefined
-    if (!data) {
-      ctx.postMessage({
-        type: "cloudSessionImportFailed",
-        cloudSessionId: sessionId,
-        error: "Failed to fetch cloud session",
-      })
-      return
-    }
+    if (!data) return fail("Failed to fetch cloud session")
 
-    const messages = (data.messages ?? []).filter((m) => m.info).map(mapCloudSessionMessageToWebviewMessage)
+    // The export can invert same-millisecond ties; order by time, then id, like the CLI DB.
+    const messages = (data.messages ?? [])
+      .filter((m) => m.info)
+      .sort((a, b) => (a.info.time?.created ?? 0) - (b.info.time?.created ?? 0) || (a.info.id < b.info.id ? -1 : 1))
+      .map(mapCloudSessionMessageToWebviewMessage)
 
     ctx.postMessage({
       type: "cloudSessionDataLoaded",
       cloudSessionId: sessionId,
+      requestID,
+      scope: input.scope,
       title: data.info.title ?? "Untitled",
       messages,
     })
   } catch (err) {
-    console.error("[Kilo New] Failed to load cloud session data:", err)
-    ctx.postMessage({
-      type: "cloudSessionImportFailed",
-      cloudSessionId: sessionId,
-      error: err instanceof Error ? err.message : "Failed to load cloud session",
-    })
+    fail(err instanceof Error ? err.message : "Failed to load cloud session")
   }
 }
 
@@ -117,8 +128,11 @@ export async function handleImportAndSend(
   agent?: string,
   variant?: string,
   files?: MessageFile[],
+  review?: ReviewMessageData,
   command?: string,
   commandArgs?: string,
+  browserFeedback?: BrowserFeedbackData,
+  injectedTitle?: string,
 ): Promise<void> {
   if (!ctx.client) {
     ctx.postMessage({
@@ -135,10 +149,13 @@ export async function handleImportAndSend(
   // Step 1: Import the cloud session with fresh IDs
   let session: Session | undefined
   try {
-    const result = await ctx.client.kilo.cloud.session.import({
-      sessionId: cloudSessionId,
-      directory: dir,
-    })
+    const result = await ctx.client.kilo.cloud.session.import(
+      {
+        sessionId: cloudSessionId,
+        directory: dir,
+      },
+      { signal: AbortSignal.timeout(TIMEOUT) },
+    )
     session = result.data as Session | undefined
   } catch (error) {
     console.error("[Kilo New] KiloProvider: ❌ Cloud session import failed:", error)
@@ -185,7 +202,7 @@ export async function handleImportAndSend(
           filename: f.filename,
           source: f.source,
         }))
-        await client.session.command(
+        const result = await client.session.command(
           {
             sessionID: session.id,
             directory: dir,
@@ -199,6 +216,13 @@ export async function handleImportAndSend(
           },
           { throwOnError: true },
         )
+        if (command === "goal" && !commandArgs?.trim()) {
+          const message = result.data.parts
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("\n")
+          if (message) ctx.notify?.(message)
+        }
         return
       }
 
@@ -208,7 +232,11 @@ export async function handleImportAndSend(
           parts.push({ type: "file", mime: f.mime, url: f.url, filename: f.filename, source: f.source })
         }
       }
-      parts.push({ type: "text", text })
+      parts.push({
+        type: "text",
+        text,
+        metadata: mergeInjected(feedbackMetadata(review, browserFeedback), injectedTitle),
+      })
 
       const editorContext = await ctx.gatherEditorContext()
       await client.session.promptAsync(
@@ -225,6 +253,9 @@ export async function handleImportAndSend(
         { throwOnError: true },
       )
     })
+    if (messageID && command && completesWithoutStatus(command)) {
+      ctx.postMessage({ type: "sessionCommandCompleted", messageID })
+    }
   } catch (err) {
     console.error("[Kilo New] Failed to send message after cloud import:", err)
     ctx.postMessage({
@@ -235,6 +266,8 @@ export async function handleImportAndSend(
       draftID: session.id,
       messageID,
       files,
+      review: command ? undefined : review,
+      browserFeedback: command ? undefined : browserFeedback,
     })
   }
 }

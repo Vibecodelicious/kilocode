@@ -1,4 +1,6 @@
 ---
+title: "Using Anthropic Claude with Kilo Code"
+description: "Configure Anthropic's Claude models in Kilo Code. Guide to getting an API key, setting up Claude Sonnet and Opus in VS Code and the CLI."
 sidebar_label: Anthropic
 ---
 
@@ -7,6 +9,10 @@ sidebar_label: Anthropic
 Anthropic is an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Their Claude models are known for their strong reasoning abilities, helpfulness, and honesty.
 
 **Website:** [https://www.anthropic.com/](https://www.anthropic.com/)
+
+{% callout type="tip" title="Recommended: link Claude billing instead of sharing an API key" %}
+Kilo recommends using [Claude linked billing](/docs/ai-providers/claude-linked-billing), where Anthropic bills your Claude API organization directly for Claude usage through the Kilo Gateway with no API key required.
+{% /callout %}
 
 ## Getting an API Key
 
@@ -18,15 +24,6 @@ Anthropic is an AI safety and research company that builds reliable, interpretab
 ## Configuration in Kilo Code
 
 {% tabs %}
-{% tab label="VSCode (Legacy)" %}
-
-1.  **Open Kilo Code Settings:** Click the gear icon ({% codicon name="gear" /%}) in the Kilo Code panel.
-2.  **Select Provider:** Choose "Anthropic" from the "API Provider" dropdown.
-3.  **Enter API Key:** Paste your Anthropic API key into the "Anthropic API Key" field.
-4.  **Select Model:** Choose your desired Claude model from the "Model" dropdown.
-5.  **(Optional) Custom Base URL:** If you need to use a custom base URL for the Anthropic API, check "Use custom base URL" and enter the URL. Most people won't need to adjust this.
-
-{% /tab %}
 {% tab label="VSCode" %}
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add Anthropic and enter your API key.

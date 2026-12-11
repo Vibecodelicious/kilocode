@@ -23,18 +23,18 @@ npm install -g @kilocode/cli
 
 Teams that use both IDE and CLI surfaces tend to show higher daily engagement because AI is available wherever they're working.
 
-### Start with Autocomplete
+### Start with Small Tasks
 
-Autocomplete is low-friction by design. It doesn't require explicit prompting—it just works in the background.
+Small, well-scoped agent tasks are low-friction ways to build the habit. They don't require long prompts or large changes.
 
-**Action:** Encourage your team to lean on autocomplete for:
+**Action:** Encourage your team to start with:
 
 - Boilerplate code
 - Repetitive patterns
-- Common syntax
 - Test scaffolding
+- Commit messages
 
-Building muscle memory with autocomplete leads to consistent daily usage without requiring behavior change.
+Building the habit with small tasks leads to consistent daily usage without requiring a big change in behavior.
 
 ### Tie AI to Existing Routines
 
@@ -73,7 +73,7 @@ Linking coding → review → deploy actions significantly boosts your Depth sco
 
 If acceptance rates are low, the issue is often context. The AI is making suggestions without understanding your codebase.
 
-**Action:** Enable [Managed Indexing](/docs/deploy-secure/managed-indexing) to give the model vector-backed search across your repository.
+**Action:** Enable [Codebase Indexing](/docs/customize/context/codebase-indexing) to give the model vector-backed search across your repository.
 
 Better context leads to:
 
@@ -100,12 +100,12 @@ Most teams start with Code mode and stop there. But Kilo's other modes unlock ad
 
 **Action:** Introduce your team to specialized modes:
 
-| Mode             | Use Case                                                 |
-| ---------------- | -------------------------------------------------------- |
+| Mode | Use Case |
+|---|---|
 | **Orchestrator** | Delegate and execute subtasks over long-horizon projects |
-| **Architect**    | Design and plan before implementation                    |
-| **Debug**        | Systematic error diagnosis                               |
-| **Ask**          | Quick questions and explanations                         |
+| **Architect** | Design and plan before implementation |
+| **Debug** | Systematic error diagnosis |
+| **Ask** | Quick questions and explanations |
 
 This increases efficacy and improves trust in AI-facilitated tasking.
 
@@ -138,23 +138,23 @@ Other ways to spread usage:
 
 ### Patterns That Drive Adoption
 
-| Pattern                          | Why It Works                                       |
-| -------------------------------- | -------------------------------------------------- |
-| **Pair AI with existing tools**  | Developers don't have to learn new workflows       |
-| **Start with quick wins**        | Autocomplete and commit messages build confidence  |
-| **Champion-led adoption**        | Enthusiastic team members model effective usage    |
-| **Weekly check-ins on AI usage** | Keeps AI top-of-mind without being prescriptive    |
-| **Celebrate retained code**      | Recognize when AI contributions ship to production |
+| Pattern | Why It Works |
+|---|---|
+| **Pair AI with existing tools** | Developers don't have to learn new workflows |
+| **Start with quick wins** | Commit messages and small agent tasks build confidence |
+| **Champion-led adoption** | Enthusiastic team members model effective usage |
+| **Weekly check-ins on AI usage** | Keeps AI top-of-mind without being prescriptive |
+| **Celebrate retained code** | Recognize when AI contributions ship to production |
 
 ### Anti-Patterns to Avoid
 
-| Anti-Pattern                        | Why It Fails                                  |
-| ----------------------------------- | --------------------------------------------- |
-| **Mandating specific usage levels** | Creates resentment without changing habits    |
-| **Focusing only on power users**    | Neglects the majority who need onboarding     |
-| **Ignoring context quality**        | Leads to poor suggestions and abandoned usage |
-| **Measuring without acting**        | Scores drop when no one addresses gaps        |
-| **All-or-nothing adoption**         | Teams need gradual, sustainable change        |
+| Anti-Pattern | Why It Fails |
+|---|---|
+| **Mandating specific usage levels** | Creates resentment without changing habits |
+| **Focusing only on power users** | Neglects the majority who need onboarding |
+| **Ignoring context quality** | Leads to poor suggestions and abandoned usage |
+| **Measuring without acting** | Scores drop when no one addresses gaps |
+| **All-or-nothing adoption** | Teams need gradual, sustainable change |
 
 ---
 
@@ -164,14 +164,14 @@ Other ways to spread usage:
 
 1. Ensure all team members have access and are logged in
 2. Run a 30-minute "Getting Started" session
-3. Ask everyone to try autocomplete for one week
-4. Check back on completion rates
+3. Ask everyone to try the coding agent for one week
+4. Check back on your Frequency score
 
 ### If You're at 21–50 (Early Adoption)
 
 1. Identify your most active users and learn what they're doing
 2. Introduce Code Reviews to spread usage
-3. Enable Managed Indexing for better context
+3. Enable Codebase Indexing for better context
 4. Set a monthly score goal (e.g., "reach 55 by next month")
 
 ### If You're at 51–75 (Growing Adoption)

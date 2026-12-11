@@ -29,12 +29,12 @@ export enum TelemetryEventName {
   // UI Interactions
   TAB_SHOWN = "Tab Shown",
   TITLE_BUTTON_CLICKED = "Title Button Clicked",
+  WORK_STYLE_ONBOARDING_SHOWN = "Work Style Onboarding Shown",
+  WORK_STYLE_SELECTED = "Work Style Selected",
   PROMPT_ENHANCED = "Prompt Enhanced",
 
   // Marketplace
   MARKETPLACE_INSTALL_BUTTON_CLICKED = "Marketplace Install Button Clicked",
-  MARKETPLACE_ITEM_INSTALLED = "Marketplace Item Installed",
-  MARKETPLACE_ITEM_REMOVED = "Marketplace Item Removed",
   MARKETPLACE_TAB_VIEWED = "Marketplace Tab Viewed",
 
   // Account & Auth
@@ -49,27 +49,16 @@ export enum TelemetryEventName {
   SHELL_INTEGRATION_ERROR = "Shell Integration Error",
   CONSECUTIVE_MISTAKE_ERROR = "Consecutive Mistake Error",
 
-  // Autocomplete
-  AUTOCOMPLETE_SUGGESTION_REQUESTED = "Autocomplete Suggestion Requested",
-  AUTOCOMPLETE_LLM_REQUEST_COMPLETED = "Autocomplete LLM Request Completed",
-  AUTOCOMPLETE_LLM_REQUEST_FAILED = "Autocomplete LLM Request Failed",
-  AUTOCOMPLETE_LLM_SUGGESTION_RETURNED = "Autocomplete LLM Suggestion Returned",
-  AUTOCOMPLETE_SUGGESTION_CACHE_HIT = "Autocomplete Suggestion Cache Hit",
-  AUTOCOMPLETE_ACCEPT_SUGGESTION = "Autocomplete Accept Suggestion",
-  AUTOCOMPLETE_SUGGESTION_FILTERED = "Autocomplete Suggestion Filtered",
-  AUTOCOMPLETE_UNIQUE_SUGGESTION_SHOWN = "Autocomplete Unique Suggestion Shown",
-
-  // Inline Assist
-  INLINE_ASSIST_AUTO_TASK = "Inline Assist Auto Task",
-
   // Kilo-specific
   COMMIT_MSG_GENERATED = "Commit Message Generated",
   AGENT_MANAGER_OPENED = "Agent Manager Opened",
+  AGENT_MANAGER_BUTTON_CLICKED = "Agent Manager Button Clicked",
   AGENT_MANAGER_SESSION_STARTED = "Agent Manager Session Started",
   AGENT_MANAGER_SESSION_COMPLETED = "Agent Manager Session Completed",
   AGENT_MANAGER_SESSION_STOPPED = "Agent Manager Session Stopped",
   AGENT_MANAGER_SESSION_ERROR = "Agent Manager Session Error",
   AGENT_MANAGER_LOGIN_ISSUE = "Agent Manager Login Issue",
+  AGENT_MANAGER_WORKTREE_HEALTH = "Agent Manager Worktree Health",
   AUTO_PURGE_STARTED = "Auto Purge Started",
   AUTO_PURGE_COMPLETED = "Auto Purge Completed",
   AUTO_PURGE_FAILED = "Auto Purge Failed",
@@ -81,7 +70,9 @@ export enum TelemetryEventName {
   SUGGESTION_BUTTON_CLICKED = "Suggestion Button Clicked",
   FREE_MODELS_LINK_CLICKED = "Free Models Link Clicked",
   CREATE_ORGANIZATION_LINK_CLICKED = "Create Organization Link Clicked",
-  GHOST_SERVICE_DISABLED = "Ghost Service Disabled",
+
+  // Feedback
+  FEEDBACK_SUBMITTED = "Feedback Submitted",
 }
 
 /**

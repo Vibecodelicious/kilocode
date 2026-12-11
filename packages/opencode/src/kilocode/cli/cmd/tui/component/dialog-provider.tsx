@@ -1,4 +1,3 @@
-// kilocode_change - new file
 /**
  * Kilo-specific overrides for the provider dialog.
  *
@@ -8,8 +7,65 @@
 
 import type { JSX } from "solid-js"
 import type { RGBA } from "@opentui/core"
-import type { ProviderAuthAuthorization } from "@kilocode/sdk/v2"
+import type { ProviderAuthAuthorization, ProviderFailure } from "@kilocode/sdk/v2"
 import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
+export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
+export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
+export {
+  alreadySignedInMessage,
+  isManagedKiloFailure,
+  isNotAvailableInThisMode,
+  isSignInInProgress,
+} from "./managed-failure"
+
+// ---------------------------------------------------------------------------
+// Failed-state gutter/description helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns a red `!` gutter element when the provider is in a failed auth state,
+ * or `undefined` if not failed and not connected (falls through to default check).
+ */
+export function renderGutter(
+  providerID: string,
+  failed: string[],
+  theme: { error: RGBA },
+): (() => JSX.Element) | undefined {
+  if (!failed.includes(providerID)) return undefined
+  return () => <text fg={theme.error}>!</text>
+}
+
+/**
+ * Human-readable reason a provider failed to load, keyed by the typed
+ * `kind` the server reports. Keep this copy in sync with the VS Code
+ * extension's equivalent mapping.
+ */
+function failureMessage(failure: ProviderFailure): string {
+  switch (failure.kind) {
+    case "unauthorized":
+      return `Credentials rejected${failure.status ? ` (HTTP ${failure.status})` : ""} — sign in again`
+    case "unauthenticated":
+      return "Not signed in — sign in to continue"
+    case "network":
+      return "Couldn't reach the provider — check your connection"
+    case "http":
+      return `Provider error${failure.status ? ` (HTTP ${failure.status})` : ""}`
+    case "schema":
+      return "Unexpected response from the provider"
+  }
+}
+
+/**
+ * Returns a description suffix when the provider has encountered an error,
+ * or `undefined` to leave the default description unchanged. Prefers the
+ * typed failure reason when the server reports one; falls back to a generic
+ * message for older servers that only send provider IDs.
+ */
+export function failedDescription(providerID: string, failed: string[], failures: ProviderFailure[] = []): string | undefined {
+  if (!failed.includes(providerID)) return undefined
+  const failure = failures.find((item) => item.providerID === providerID)
+  return failure ? `(${failureMessage(failure)})` : "(connection error — click to reconnect)"
+}
 
 // ---------------------------------------------------------------------------
 // Provider priority (replaces upstream map entirely)
@@ -21,6 +77,7 @@ export const PROVIDER_PRIORITY: Record<string, number> = {
   "github-copilot": 1,
   openai: 2,
   google: 3,
+  "anaconda-desktop": 4,
 }
 
 // ---------------------------------------------------------------------------
@@ -30,8 +87,22 @@ export const PROVIDER_PRIORITY: Record<string, number> = {
 export const PROVIDER_DESCRIPTIONS: Record<string, string> = {
   kilo: "(Recommended)",
   anthropic: "(Claude Max or API key)",
-  openai: "(ChatGPT Plus/Pro or API key)",
+  openai: "(ChatGPT login or API key)",
+  "anaconda-desktop": "(Local models)",
 }
+
+export const PROVIDER_TITLES: Record<string, string> = {
+  openai: "OpenAI / Codex",
+}
+
+/** Local OpenAI-compatible providers where API key is optional (localhost). */
+export const LOCAL_OPTIONAL_API_KEY = new Set(["atomic-chat", "lmstudio"])
+
+export function isLocalOptionalApiKey(providerID: string) {
+  return LOCAL_OPTIONAL_API_KEY.has(providerID)
+}
+
+export const LOCAL_API_KEY_PLACEHOLDER = "local"
 
 // ---------------------------------------------------------------------------
 // Auto-method renderer
@@ -79,6 +150,13 @@ export function renderApiDescription(
   providerID: string,
   theme: { textMuted: RGBA; text: RGBA; primary: RGBA },
 ): (() => JSX.Element) | undefined {
+  if (providerID === "atomic-chat") {
+    return () => (
+      <text fg={theme.textMuted}>
+        Connect to Atomic Chat on this machine (default http://127.0.0.1:1337). Leave API key empty for local server.
+      </text>
+    )
+  }
   if (providerID !== "kilo") return undefined
   return () => (
     <box gap={1}>
@@ -90,4 +168,8 @@ export function renderApiDescription(
       </text>
     </box>
   )
+}
+
+export function apiKeyPlaceholder(providerID: string) {
+  return isLocalOptionalApiKey(providerID) ? "Optional for localhost" : "API key"
 }

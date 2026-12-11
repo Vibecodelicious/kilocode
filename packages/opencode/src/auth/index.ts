@@ -1,12 +1,13 @@
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import path from "path"
 import { Effect, Layer, Record, Result, Schema, Context } from "effect"
-import { zod } from "@/util/effect-zod"
-import { Global } from "../global"
-import { AppFileSystem } from "@opencode-ai/shared/filesystem"
+import { NonNegativeInt } from "@opencode-ai/core/schema"
+import { Global } from "@opencode-ai/core/global"
+import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Telemetry } from "@kilocode/kilo-telemetry" // kilocode_change
-import { makeRuntime } from "@/effect/run-service" // kilocode_change
+import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
 
-export const OAUTH_DUMMY_KEY = "opencode-oauth-dummy-key"
+export const OAUTH_DUMMY_KEY = "kilo-oauth-dummy-key" // kilocode_change
 
 const file = path.join(Global.Path.data, "auth.json")
 
@@ -16,9 +17,10 @@ export class Oauth extends Schema.Class<Oauth>("OAuth")({
   type: Schema.Literal("oauth"),
   refresh: Schema.String,
   access: Schema.String,
-  expires: Schema.Number,
+  expires: NonNegativeInt,
   accountId: Schema.optional(Schema.String),
   enterpriseUrl: Schema.optional(Schema.String),
+  baseURL: Schema.optional(Schema.String), // kilocode_change - Azure Entra endpoint captured from OAuth prompts
 }) {}
 
 export class Api extends Schema.Class<Api>("ApiAuth")({
@@ -33,13 +35,12 @@ export class WellKnown extends Schema.Class<WellKnown>("WellKnownAuth")({
   token: Schema.String,
 }) {}
 
-const _Info = Schema.Union([Oauth, Api, WellKnown]).annotate({ discriminator: "type", identifier: "Auth" })
-export const Info = Object.assign(_Info, { zod: zod(_Info) })
-export type Info = Schema.Schema.Type<typeof _Info>
+export const Info = Schema.Union([Oauth, Api, WellKnown]).annotate({ discriminator: "type", identifier: "Auth" })
+export type Info = Schema.Schema.Type<typeof Info>
 
 export class AuthError extends Schema.TaggedErrorClass<AuthError>()("AuthError", {
   message: Schema.String,
-  cause: Schema.optional(Schema.Defect),
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export interface Interface {
@@ -51,30 +52,47 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Auth") {}
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const fsys = yield* AppFileSystem.Service
+    const fsys = yield* FSUtil.Service
     const decode = Schema.decodeUnknownOption(Info)
 
     const all = Effect.fn("Auth.all")(function* () {
       if (process.env.KILO_AUTH_CONTENT) {
         try {
-          return JSON.parse(process.env.KILO_AUTH_CONTENT)
+          const content = JSON.parse(process.env.KILO_AUTH_CONTENT) // kilocode_change
+          if (content && typeof content === "object" && !Array.isArray(content))
+            // kilocode_change
+            return Record.filterMap(content, decodeEntry) // kilocode_change
         } catch (err) {}
       }
 
-      const data = (yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
-      return Record.filterMap(data, (value) => Result.fromOption(decode(value), () => undefined))
+      const data = (yield* readFile) as Record<string, unknown> // kilocode_change
+      return Record.filterMap(data, decodeEntry) // kilocode_change
     })
 
+    // kilocode_change start
+    const readFile = fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))
+    const decodeEntry = (value: unknown, key: string) =>
+      isKiloAuthKey(key) ? Result.fail(undefined) : Result.fromOption(decode(value), () => undefined)
+    const writable = Effect.fn("Auth.writable")(function* () {
+      const current = (yield* readFile) as Record<string, unknown>
+      return { ...Record.filter(current, (_, key) => isKiloAuthKey(key)), ...Record.filterMap(current, decodeEntry) }
+    })
+    // kilocode_change end
+
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
+      if (isKiloAuthKey(providerID)) return undefined // kilocode_change
       return (yield* all())[providerID]
     })
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
+      if (isKiloAuthKey(norm))
+        // kilocode_change
+        return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
+      const data = yield* writable() // kilocode_change
       if (norm !== key) delete data[key]
       delete data[norm + "/"]
       yield* fsys
@@ -84,16 +102,16 @@ export const layer = Layer.effect(
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
       const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
+      if (isKiloAuthKey(norm))
+        // kilocode_change
+        return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
+      const data = yield* writable() // kilocode_change
       delete data[key]
       delete data[norm]
       yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
 
-      // kilocode_change start - Track logout and reset telemetry identity for Kilo
-      if (key === "kilo") {
-        yield* Effect.promise(() => Telemetry.updateIdentity(null))
-      }
-      Telemetry.trackAuthLogout(key)
+      // kilocode_change start - do not reattribute a removed Kilo account as personal
+      if (key !== "kilo") Telemetry.trackAuthLogout(key, Telemetry.neutral)
       // kilocode_change end
     })
 
@@ -101,14 +119,7 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer.pipe(Layer.provide(AppFileSystem.defaultLayer))
-
-// kilocode_change start - legacy promise helpers for Kilo callsites
-const { runPromise } = makeRuntime(Service, defaultLayer)
-export const get = (providerID: string) => runPromise((svc) => svc.get(providerID))
-export const all = () => runPromise((svc) => svc.all())
-export const set = (key: string, info: Info) => runPromise((svc) => svc.set(key, info))
-export const remove = (key: string) => runPromise((svc) => svc.remove(key))
-// kilocode_change end
+export const node = LayerNode.make({ service: Service, layer: layer, deps: [FSUtil.node] })
+export const defaultLayer = layer.pipe(Layer.provide(FSUtil.defaultLayer)) // kilocode_change
 
 export * as Auth from "."

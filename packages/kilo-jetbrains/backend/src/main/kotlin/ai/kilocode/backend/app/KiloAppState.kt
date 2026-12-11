@@ -1,8 +1,10 @@
 package ai.kilocode.backend.app
 
-import ai.kilocode.jetbrains.api.model.Config
 import ai.kilocode.jetbrains.api.model.KiloNotifications200ResponseInner
 import ai.kilocode.jetbrains.api.model.KiloProfile200Response
+import ai.kilocode.backend.migration.LegacyMigrationDetection
+import ai.kilocode.rpc.dto.ConfigDto
+import ai.kilocode.rpc.dto.ManagedAccountStateDto
 
 /**
  * Full application lifecycle state, combining CLI transport connection
@@ -13,9 +15,11 @@ import ai.kilocode.jetbrains.api.model.KiloProfile200Response
  */
 sealed class KiloAppState {
     data object Disconnected : KiloAppState()
+    data class Downloading(val percent: Int, val version: String, val platform: String) : KiloAppState()
     data object Connecting : KiloAppState()
     data class Loading(val progress: LoadProgress) : KiloAppState()
-    data class Ready(val data: AppData) : KiloAppState()
+    data class MigrationRequired(val detection: LegacyMigrationDetection) : KiloAppState()
+    data class Ready(val data: AppData, val rev: Long = 0) : KiloAppState()
     data class Error(val message: String, val errors: List<LoadError> = emptyList()) : KiloAppState()
 }
 
@@ -40,12 +44,23 @@ data class LoadError(
     val detail: String? = null,
 )
 
+data class ConfigWarning(
+    val path: String,
+    val message: String,
+    val detail: String? = null,
+)
+
 /**
  * All global data that has been successfully loaded.
  * Present only in [KiloAppState.Ready].
  */
 data class AppData(
     val profile: KiloProfile200Response?,
-    val config: Config,
+    val config: ConfigDto,
     val notifications: List<KiloNotifications200ResponseInner>,
+    /** Managed-mode account state from `GET /kilo/auth-status`; null for the legacy credential store. */
+    val managedAccount: ManagedAccountStateDto? = null,
+    /** Host-derived eligibility for the guided Reconnect action. */
+    val managedReconnectEligible: Boolean = false,
+    val profileSignedOut: Boolean = false,
 )

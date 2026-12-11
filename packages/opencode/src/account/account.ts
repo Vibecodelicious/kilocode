@@ -1,4 +1,7 @@
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { httpClient } from "@opencode-ai/core/effect/app-node-platform"
 import { Cache, Clock, Duration, Effect, Layer, Option, Schema, SchemaGetter, Context } from "effect"
+import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import {
   FetchHttpClient,
   HttpClient,
@@ -9,7 +12,9 @@ import {
 
 import { withTransientReadRetry } from "@/util/effect-http-client"
 import { AccountRepo, type AccountRow } from "./repo"
-import { normalizeServerUrl } from "./url"
+// kilocode_change start
+import { accountKey, normalizeServerUrl } from "@opencode-ai/core/account/key"
+// kilocode_change end
 import {
   type AccountError,
   AccessToken,
@@ -29,6 +34,7 @@ import {
   type PollResult,
   PollSlow,
   PollSuccess,
+  RemoteID, // kilocode_change
   UserCode,
 } from "./schema"
 
@@ -53,6 +59,7 @@ export {
   PollDenied,
   PollError,
   PollResult,
+  RemoteID, // kilocode_change
 } from "./schema"
 
 export type AccountOrgs = {
@@ -113,7 +120,7 @@ class DeviceTokenError extends Schema.Class<DeviceTokenError>("DeviceTokenError"
 const DeviceToken = Schema.Union([DeviceTokenSuccess, DeviceTokenError])
 
 class User extends Schema.Class<User>("User")({
-  id: AccountID,
+  id: RemoteID, // kilocode_change
   email: Schema.String,
 }) {}
 
@@ -181,7 +188,9 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Account") {}
 
-export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient.HttpClient> = Layer.effect(
+export const use = serviceUse(Service)
+
+const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient.HttpClient> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const repo = yield* AccountRepo.Service
@@ -343,6 +352,27 @@ export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient
       return yield* fetchOrgs(account.url, accessToken)
     })
 
+    const remove = Effect.fn("Account.remove")(function* (accountID: AccountID) {
+      const active = yield* repo.active()
+      yield* repo.remove(accountID)
+      if (Option.isNone(active) || active.value.id !== accountID) return
+
+      // kilocode_change start
+      const groups = yield* orgsByAccount()
+      const next = groups
+        .flatMap((group) => group.orgs.map((org) => ({ accountID: group.account.id, orgID: org.id })))
+        .at(0)
+      if (next) {
+        yield* repo.use(next.accountID, Option.some(next.orgID))
+        return
+      }
+
+      const fallback = groups.at(0)?.account
+      if (!fallback) return
+      yield* repo.use(fallback.id, Option.none())
+      // kilocode_change end
+    })
+
     const config = Effect.fn("Account.config")(function* (accountID: AccountID, orgID: OrgID) {
       const resolved = yield* resolveAccess(accountID)
       if (Option.isNone(resolved)) return Option.none()
@@ -379,10 +409,18 @@ export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient
       const parsed = yield* HttpClientResponse.schemaBodyJson(DeviceAuth)(response).pipe(
         mapAccountServiceError("Failed to decode response"),
       )
+      const verification = yield* Effect.try({
+        try: () => {
+          const url = new URL(parsed.verification_uri_complete, `${normalizedServer}/`)
+          if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("expected HTTP(S)")
+          return url.href
+        },
+        catch: (cause) => new AccountServiceError({ message: "Invalid device verification URL", cause }),
+      })
       return new Login({
         code: parsed.device_code,
         user: parsed.user_code,
-        url: `${normalizedServer}${parsed.verification_uri_complete}`,
+        url: verification,
         server: normalizedServer,
         expiry: parsed.expires_in,
         interval: parsed.interval,
@@ -415,21 +453,30 @@ export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient
 
       const [account, remoteOrgs] = yield* Effect.all([user, orgs], { concurrency: 2 })
 
-      // TODO: When there are multiple orgs, let the user choose
-      const firstOrgID = remoteOrgs.length > 0 ? Option.some(remoteOrgs[0].id) : Option.none<OrgID>()
+      // kilocode_change start
+      // An account that signs in again keeps the organization it already selected, as long as
+      // the server still lists it for that account.
+      const stored = yield* repo.selected(accountKey(normalizeServerUrl(input.server), account.id))
+
+      // TODO: When an account with several orgs signs in without a stored selection, let the user choose
+      const selectedOrgID = stored.pipe(
+        Option.filter((orgID) => remoteOrgs.some((org) => org.id === orgID)),
+        Option.orElse(() => Option.fromNullishOr(remoteOrgs[0]?.id)),
+      )
+      // kilocode_change end
 
       const now = yield* Clock.currentTimeMillis
       const expiry = now + Duration.toMillis(parsed.expires_in)
       const refreshToken = parsed.refresh_token
 
       yield* repo.persistAccount({
-        id: account.id,
+        remoteID: account.id, // kilocode_change
         email: account.email,
         url: input.server,
         accessToken,
         refreshToken,
         expiry,
-        orgID: firstOrgID,
+        orgID: selectedOrgID, // kilocode_change
       })
 
       return new PollSuccess({ email: account.email })
@@ -440,7 +487,7 @@ export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient
       activeOrg,
       list: repo.list,
       orgsByAccount,
-      remove: repo.remove,
+      remove,
       use: repo.use,
       orgs,
       config,
@@ -451,6 +498,6 @@ export const layer: Layer.Layer<Service, never, AccountRepo.Service | HttpClient
   }),
 )
 
-export const defaultLayer = layer.pipe(Layer.provide(AccountRepo.layer), Layer.provide(FetchHttpClient.layer))
+export const node = LayerNode.make({ service: Service, layer: layer, deps: [AccountRepo.node, httpClient] })
 
 export * as Account from "./account"
